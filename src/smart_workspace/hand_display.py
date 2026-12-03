@@ -1,21 +1,14 @@
 import time
-from pathlib import Path
 
 import cv2
-import mediapipe as mp
 
 from smart_workspace.cursor_practice import draw_cursor_practice
+from smart_workspace.desktop_controls import DesktopCursor
 from smart_workspace.gestures import detect_pinch
+from smart_workspace.hand_tracking import create_landmarker, track_hands, vision
 
 
 def main() -> None:
-    vision = mp.tasks.vision
-    model_path = Path(__file__).resolve().with_name("hand_landmarker.task")
-    options = vision.HandLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path)),
-        running_mode=vision.RunningMode.VIDEO,
-        num_hands=2,
-    )
     hand_connections = vision.HandLandmarksConnections.HAND_CONNECTIONS
 
     camera = cv2.VideoCapture(0)
@@ -23,18 +16,18 @@ def main() -> None:
         camera.release()
         raise RuntimeError("Could not open camera 0")
 
+    desktop_cursor = DesktopCursor()
+    desktop_cursor_enabled = False
     try:
-        with vision.HandLandmarker.create_from_options(options) as landmarker:
+        with create_landmarker() as landmarker:
             while True:
                 success, frame = camera.read()
                 if not success:
                     break
 
                 frame = cv2.flip(frame, 1)
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
                 timestamp_ms = time.monotonic_ns() // 1_000_000
-                result = landmarker.detect_for_video(mp_image, timestamp_ms)
+                result = track_hands(landmarker, frame, timestamp_ms)
 
                 frame_height, frame_width = frame.shape[:2]
                 preview_scale = min(1.0, 560 / frame_width, 420 / frame_height)
@@ -83,15 +76,32 @@ def main() -> None:
                     )
 
                 fingertip = None
+                pinch_ratio = None
                 if len(result.hand_landmarks) == 1:
                     index_tip = result.hand_landmarks[0][8]
                     fingertip = (index_tip.x, index_tip.y)
-                cv2.imshow("Hand Landmarker", draw_cursor_practice(frame, fingertip))
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    if pinch_results[0] is not None:
+                        _, pinch_ratio = pinch_results[0]
+                if desktop_cursor_enabled:
+                    desktop_cursor_enabled = desktop_cursor.update(fingertip, pinch_ratio)
+
+                preview = draw_cursor_practice(
+                    frame, fingertip, desktop_cursor_enabled, dragging=desktop_cursor.dragging
+                )
+                cv2.imshow("Hand Landmarker", preview)
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("q"):
                     break
+                if key == ord("c"):
+                    desktop_cursor_enabled = not desktop_cursor_enabled
+                    if not desktop_cursor_enabled:
+                        desktop_cursor.cancel_drag()
     finally:
-        camera.release()
-        cv2.destroyAllWindows()
+        try:
+            desktop_cursor.cancel_drag()
+        finally:
+            camera.release()
+            cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":

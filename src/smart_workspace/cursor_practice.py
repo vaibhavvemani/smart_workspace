@@ -3,10 +3,9 @@ from math import dist
 import cv2
 from cv2.typing import MatLike
 
-from smart_workspace.cursor_mapping import map_to_screen
+from smart_workspace.cursor_mapping import CAMERA_BOX, map_to_screen
 
 
-CAMERA_BOX = (0.25, 0.25, 0.75, 0.75)
 TARGETS = ((0.18, 0.22), (0.82, 0.22), (0.50, 0.50), (0.18, 0.78), (0.82, 0.78))
 TARGET_RADIUS = 14
 BACKGROUND = (34, 29, 25)
@@ -17,7 +16,11 @@ TEXT_COLOR = (230, 226, 220)
 
 
 def draw_cursor_practice(
-    frame: MatLike, fingertip: tuple[float, float] | None
+    frame: MatLike,
+    fingertip: tuple[float, float] | None,
+    desktop_cursor_enabled: bool = False,
+    *,
+    dragging: bool = False,
 ) -> MatLike:
     height, width = frame.shape[:2]
     left, top, right, bottom = CAMERA_BOX
@@ -43,8 +46,11 @@ def draw_cursor_practice(
         thickness = cv2.FILLED if hovered else 2
         cv2.circle(panel, center, TARGET_RADIUS, color, thickness, cv2.LINE_AA)
 
+    cursor_status = "ON" if desktop_cursor_enabled else "OFF"
+    if dragging:
+        cursor_status = "DRAGGING"
     cv2.putText(
-        panel, "Cursor practice", (16, 26), cv2.FONT_HERSHEY_SIMPLEX,
+        panel, f"Desktop cursor: {cursor_status} [c]", (16, 26), cv2.FONT_HERSHEY_SIMPLEX,
         0.6, TEXT_COLOR, 1, cv2.LINE_AA,
     )
     if cursor is None:

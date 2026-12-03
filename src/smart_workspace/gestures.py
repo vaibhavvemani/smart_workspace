@@ -2,9 +2,10 @@ from math import dist
 
 
 PINCH_THRESHOLD = 0.30
+PINCH_RELEASE_THRESHOLD = 0.40
 
 
-def detect_pinch(points: list[tuple[int, int]]) -> tuple[bool, float] | None:
+def detect_pinch(points: list[tuple[float, float]]) -> tuple[bool, float] | None:
     """Return whether the hand is pinching and its gap-to-palm-width ratio."""
     thumb_tip, index_tip = points[4], points[8]
     index_knuckle, pinky_knuckle = points[5], points[17]
