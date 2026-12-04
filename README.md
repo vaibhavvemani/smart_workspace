@@ -31,3 +31,45 @@ were accepted or edited. Each range includes its start and excludes its end. For
 pinch clips, the release frame is the first frame after the pinch interval.
 The landmark rows flag missing, multiple, or unusable hand detections so those
 frames can be excluded when training gesture recognition.
+
+## Train the pinch model
+
+Run this from the project directory on your Mac:
+
+```sh
+PYTHONPATH=src uv run --no-project --python 3.12 --with-requirements requirements-training.txt \
+  python -m smart_workspace.train_pinch --test-session S01
+```
+
+The trainer uses thumb-to-finger gaps and finger extension distances in units of
+palm width. It learns two frame labels, `pinch` and `no_command`. The held-out
+session is used for replay only. Review its pinch and release marks by eye
+before interpreting agreement with the threshold baseline.
+
+The run saves `pinch_model.pkl` and `evaluation.json` in `models/pinch/`. The report
+compares missed grabs, drops more than 250 ms early or late, and accidental grabs
+per minute of ordinary footage. A grab counts if it starts within the labeled
+pinch or up to 250 ms before it. The replay starts each clip with the pointer
+released and cancels held drags when tracking is lost. For another run, pass a
+new directory such as `--output-dir models/pinch-v2`.
+
+### Train in Colab
+
+If you prefer Colab, create a zip from the project root using only the source and
+the recording sidecars used for training:
+
+```sh
+zip pinch-training.zip requirements-training.txt src/smart_workspace/*.py \
+  recordings/*/metadata.json recordings/*/labels.json recordings/*/landmarks.jsonl
+```
+
+Upload the zip to a Colab CPU runtime and run these cells:
+
+```python
+!unzip pinch-training.zip
+%pip install -r requirements-training.txt
+!PYTHONPATH=src python -m smart_workspace.train_pinch --test-session S01
+```
+
+Download the two files from `models/pinch/` when the run finishes. Use the same
+scikit-learn version when loading the saved model.
