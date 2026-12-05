@@ -3,7 +3,7 @@ import sys
 import pyautogui as pag
 
 from smart_workspace.cursor_mapping import CAMERA_BOX, map_to_screen
-from smart_workspace.gestures import PINCH_RELEASE_THRESHOLD, PINCH_THRESHOLD
+from smart_workspace.gestures import Signal, threshold_signal
 
 
 def move_cursor(fingertip: tuple[float, float], *, dragging: bool = False) -> bool:
@@ -34,17 +34,20 @@ class DesktopCursor:
     def update(
         self, fingertip: tuple[float, float] | None, pinch_ratio: float | None
     ) -> bool:
+        return self.update_signal(fingertip, threshold_signal(pinch_ratio))
+
+    def update_signal(self, fingertip: tuple[float, float] | None, signal: Signal) -> bool:
         """Handle one camera frame and report whether desktop control can continue."""
         if fingertip is None:
             self.cancel_drag()
             return True
 
-        if pinch_ratio is None:
+        if signal is None:
             self.cancel_drag()
-        elif pinch_ratio >= PINCH_RELEASE_THRESHOLD:
+        elif signal == "open":
             self._release_button()
             self._ready_to_drag = True
-        elif self._ready_to_drag and pinch_ratio < PINCH_THRESHOLD:
+        elif self._ready_to_drag and signal == "close":
             self._ready_to_drag = False
             self.dragging = True
             try:

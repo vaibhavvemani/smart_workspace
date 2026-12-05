@@ -1,6 +1,13 @@
 # Smart Workspace
 
-Run the hand-tracking preview and desktop controls with `uv run smart-workspace`.
+Run the gesture dashboard with `uv run smart-workspace`. It opens with desktop
+control off so you can check hand tracking, pinch detection, and the gesture list.
+Click **Start live** or press `c` while the dashboard has focus to enable
+desktop control. Open your hand, steer with your index finger, and pinch to
+grab. Open your fingers to drop. Click **Stop live** or press `c` again to stop,
+and press `q` or close the window to quit.
+
+Pinch is available now. The gesture library marks future controls as planned.
 
 ## Record a gesture session
 
@@ -73,3 +80,16 @@ Upload the zip to a Colab CPU runtime and run these cells:
 
 Download the two files from `models/pinch/` when the run finishes. Use the same
 scikit-learn version when loading the saved model.
+
+## Use the trained model live
+
+```sh
+uv run --with-requirements requirements-training.txt smart-workspace \
+  --pinch-model models/pinch/pinch_model.pkl
+```
+
+The dashboard shows the forest's live pinch probability and the thresholds from
+the loaded model. It also shows held-out grab, drop, and accidental-grab results
+when `evaluation.json` is next to the model. The distance-rule mode shows the
+finger gap relative to palm width. Show an open hand again after tracking loss
+to resume grabbing.

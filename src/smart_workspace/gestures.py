@@ -1,8 +1,20 @@
 from math import dist
+from typing import Literal
 
 
 PINCH_THRESHOLD = 0.30
 PINCH_RELEASE_THRESHOLD = 0.40
+Signal = Literal["close", "open", "hold"] | None
+
+
+def threshold_signal(ratio: float | None) -> Signal:
+    if ratio is None:
+        return None
+    if ratio < PINCH_THRESHOLD:
+        return "close"
+    if ratio >= PINCH_RELEASE_THRESHOLD:
+        return "open"
+    return "hold"
 
 
 def detect_pinch(points: list[tuple[float, float]]) -> tuple[bool, float] | None:

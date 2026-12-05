@@ -6,13 +6,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from smart_workspace.gestures import Signal
 from smart_workspace.pinch_dataset import Clip, load_clips
-from smart_workspace.pinch_evaluation import RELEASE_TOLERANCE_MS, Signal, evaluate, rule_signals
+from smart_workspace.pinch_evaluation import RELEASE_TOLERANCE_MS, evaluate, rule_signals
 from smart_workspace.pinch_features import FEATURE_NAMES
-
-
-GRAB_PROBABILITY = 0.65
-RELEASE_PROBABILITY = 0.35
+from smart_workspace.pinch_model import GRAB_PROBABILITY, RELEASE_PROBABILITY, probability_signal
 
 
 def model_signals(clip: Clip, model) -> Iterator[Signal]:
@@ -26,13 +24,7 @@ def model_signals(clip: Clip, model) -> Iterator[Signal]:
         if frame.features is None:
             yield None
             continue
-        probability = next(probabilities)
-        if probability >= GRAB_PROBABILITY:
-            yield "close"
-        elif probability <= RELEASE_PROBABILITY:
-            yield "open"
-        else:
-            yield "hold"
+        yield probability_signal(next(probabilities))
 
 
 def describe_split(clips: list[Clip]) -> dict:

@@ -1,26 +1,16 @@
 from collections.abc import Callable, Iterable
 from statistics import median
-from typing import Literal
 
-from smart_workspace.gestures import PINCH_RELEASE_THRESHOLD, PINCH_THRESHOLD
+from smart_workspace.gestures import Signal, threshold_signal
 from smart_workspace.pinch_dataset import Clip
 
 
-Signal = Literal["close", "open", "hold"] | None
 RELEASE_TOLERANCE_MS = 250
 
 
 def rule_signals(clip: Clip) -> Iterable[Signal]:
     for frame in clip.frames:
-        ratio = frame.rule_ratio
-        if ratio is None:
-            yield None
-        elif ratio < PINCH_THRESHOLD:
-            yield "close"
-        elif ratio >= PINCH_RELEASE_THRESHOLD:
-            yield "open"
-        else:
-            yield "hold"
+        yield threshold_signal(frame.rule_ratio)
 
 
 def replay_drag_intervals(
