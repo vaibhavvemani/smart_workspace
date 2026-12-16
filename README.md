@@ -3,9 +3,10 @@
 Run the gesture dashboard with `uv run smart-workspace`. It opens with desktop
 control off so you can check hand tracking, pinch detection, and the gesture list.
 Click **Start live** or press `c` while the dashboard has focus to enable
-desktop control. Open your hand, steer with your index finger, and pinch to
-grab. Open your fingers to drop. Click **Stop live** or press `c` again to stop,
-and press `q` or close the window to quit.
+desktop control. Move your open hand anywhere in view to steer relative to your
+palm size, and pinch to click or drag. Open your fingers to drop. Click
+**Stop live** or press `c` again to stop, and press `q` or close the window to
+quit.
 
 Pinch is available now. The gesture library marks future controls as planned.
 

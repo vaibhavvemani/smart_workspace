@@ -96,7 +96,7 @@ class WorkspaceView:
         self.preview = self.label(self.camera_area, "Waiting for camera", 13, color=MUTED)
         self.preview.place(relx=0.5, rely=0.5, anchor="center")
         self.label(
-            camera, "Keep your index finger inside the guide to steer.", 11, color=MUTED,
+            camera, "Move your hand anywhere in view to steer. Pinch to click or drag.", 11, color=MUTED,
         ).pack(anchor="w", pady=(10, 0))
 
         sidebar = tk.Frame(dashboard, background=BACKGROUND)

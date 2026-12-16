@@ -1,0 +1,184 @@
+{
+  "held_out_s01_frame_metrics": {
+    "total_frames": 1895,
+    "pinch_frames": 232,
+    "no_command_frames": 1663,
+    "threshold_rule": {
+      "precision": 0.7302631578947368,
+      "recall": 0.9568965517241379,
+      "f1": 0.8283582089552238,
+      "fpr": 0.04930847865303668,
+      "roc_auc": 0.9731517096232402,
+      "pr_auc": 0.678561994752541,
+      "tp": 222,
+      "fp": 82,
+      "tn": 1581,
+      "fn": 10
+    },
+    "random_forest": {
+      "precision": 0.991304347826087,
+      "recall": 0.9827586206896551,
+      "f1": 0.987012987012987,
+      "fpr": 0.0012026458208057728,
+      "roc_auc": 0.9999663051817446,
+      "pr_auc": 0.99976004300548,
+      "tp": 228,
+      "fp": 2,
+      "tn": 1661,
+      "fn": 4
+    }
+  },
+  "event_replay_splits": [
+    {
+      "split": "S01 (held-out test)",
+      "held_out_sessions": [
+        "S01"
+      ],
+      "threshold_rule": {
+        "pinch_trials": 6,
+        "missed_grabs": 0,
+        "early_drops": 0,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 5.000683333333333,
+        "accidental_grabs": 25,
+        "accidental_grabs_per_minute": 4.999316760042794
+      },
+      "random_forest": {
+        "pinch_trials": 6,
+        "missed_grabs": 0,
+        "early_drops": 1,
+        "late_or_missing_drops": 0,
+        "regrabs": 1,
+        "ordinary_minutes": 5.000683333333333,
+        "accidental_grabs": 2,
+        "accidental_grabs_per_minute": 0.3999453408034236
+      },
+      "random_forest_debounced": {
+        "pinch_trials": 6,
+        "missed_grabs": 0,
+        "median_grab_delay_ms": 0.0,
+        "early_drops": 0,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 5.000683333333333,
+        "accidental_grabs": 1,
+        "accidental_grabs_per_minute": 0.1999726704017118
+      }
+    },
+    {
+      "split": "S02 + S04 (cross-session)",
+      "held_out_sessions": [
+        "S02",
+        "S04"
+      ],
+      "threshold_rule": {
+        "pinch_trials": 9,
+        "missed_grabs": 0,
+        "early_drops": 1,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 2.0894166666666667,
+        "accidental_grabs": 33,
+        "accidental_grabs_per_minute": 15.793881864954333
+      },
+      "random_forest": {
+        "pinch_trials": 9,
+        "missed_grabs": 0,
+        "early_drops": 1,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 2.0894166666666667,
+        "accidental_grabs": 1,
+        "accidental_grabs_per_minute": 0.47860248075619194
+      },
+      "random_forest_debounced": {
+        "pinch_trials": 9,
+        "missed_grabs": 0,
+        "median_grab_delay_ms": 0,
+        "early_drops": 1,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 2.0894166666666667,
+        "accidental_grabs": 1,
+        "accidental_grabs_per_minute": 0.47860248075619194
+      }
+    },
+    {
+      "split": "S03 + S04 (cross-session)",
+      "held_out_sessions": [
+        "S03",
+        "S04"
+      ],
+      "threshold_rule": {
+        "pinch_trials": 22,
+        "missed_grabs": 0,
+        "early_drops": 0,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 2.0894166666666667,
+        "accidental_grabs": 33,
+        "accidental_grabs_per_minute": 15.793881864954333
+      },
+      "random_forest": {
+        "pinch_trials": 22,
+        "missed_grabs": 0,
+        "early_drops": 0,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 2.0894166666666667,
+        "accidental_grabs": 2,
+        "accidental_grabs_per_minute": 0.9572049615123839
+      },
+      "random_forest_debounced": {
+        "pinch_trials": 22,
+        "missed_grabs": 0,
+        "median_grab_delay_ms": 0.0,
+        "early_drops": 0,
+        "late_or_missing_drops": 0,
+        "regrabs": 0,
+        "ordinary_minutes": 2.0894166666666667,
+        "accidental_grabs": 2,
+        "accidental_grabs_per_minute": 0.9572049615123839
+      }
+    }
+  ],
+  "feature_importances": [
+    {
+      "feature": "thumb_index_gap",
+      "importance": 0.5748794386805186
+    },
+    {
+      "feature": "thumb_middle_gap",
+      "importance": 0.12074208380383436
+    },
+    {
+      "feature": "ring_extension",
+      "importance": 0.09050321884868338
+    },
+    {
+      "feature": "thumb_pinky_gap",
+      "importance": 0.05581821841304299
+    },
+    {
+      "feature": "pinky_extension",
+      "importance": 0.054542038972091145
+    },
+    {
+      "feature": "index_extension",
+      "importance": 0.04103356888994077
+    },
+    {
+      "feature": "thumb_ring_gap",
+      "importance": 0.026252814383055424
+    },
+    {
+      "feature": "thumb_extension",
+      "importance": 0.021094441020368802
+    },
+    {
+      "feature": "middle_extension",
+      "importance": 0.015134176988464455
+    }
+  ]
+}

@@ -2,13 +2,13 @@ import argparse
 import json
 import time
 import tkinter as tk
-from math import isfinite
+from math import hypot, isfinite
 from pathlib import Path
 
 import cv2
 from cv2.typing import MatLike
 
-from smart_workspace.cursor_mapping import CAMERA_BOX
+from smart_workspace.cursor_mapping import HandPose, extract_palm_pose
 from smart_workspace.desktop_controls import DesktopCursor
 from smart_workspace.gestures import Signal, detect_pinch, threshold_signal
 from smart_workspace.hand_tracking import create_landmarker, track_hands, vision
@@ -17,15 +17,45 @@ from smart_workspace.pinch_model import PinchModel, load_pinch_model
 from smart_workspace.workspace_view import WorkspaceView
 
 
-def read_prediction(
-    result: vision.HandLandmarkerResult,
+def select_active_hand(
+    hands: list,
+    camera_size: tuple[int, int],
+    last_pose: HandPose | None,
+) -> tuple[list | None, HandPose | None]:
+    """Choose the tracked hand, keeping a lock on the active hand if a second hand enters view."""
+    if not hands:
+        return None, None
+    if len(hands) == 1:
+        hand = hands[0]
+        landmarks = [(point.x, point.y) for point in hand]
+        return hand, extract_palm_pose(landmarks, camera_size)
+    if last_pose is None:
+        return None, None
+
+    best_hand = None
+    best_pose = None
+    best_distance = float("inf")
+    for hand in hands:
+        landmarks = [(point.x, point.y) for point in hand]
+        pose = extract_palm_pose(landmarks, camera_size)
+        if pose is None:
+            continue
+        distance = hypot(pose.x - last_pose.x, pose.y - last_pose.y)
+        if distance < best_distance:
+            best_distance = distance
+            best_hand = hand
+            best_pose = pose
+    return best_hand, best_pose
+
+
+def read_hand_prediction(
+    hand: list | None,
     camera_size: tuple[int, int],
     model: PinchModel | None,
 ) -> tuple[Signal, float | None]:
-    if len(result.hand_landmarks) != 1:
+    if hand is None:
         return None, None
 
-    hand = result.hand_landmarks[0]
     if model is not None:
         landmarks = [[point.x, point.y, point.z] for point in hand]
         features = pinch_features(landmarks, *camera_size)
@@ -47,6 +77,7 @@ def draw_camera_preview(
     frame: MatLike,
     result: vision.HandLandmarkerResult,
     area_size: tuple[int, int],
+    active_pose: HandPose | None = None,
 ) -> MatLike:
     height, width = frame.shape[:2]
     area_width, area_height = area_size
@@ -56,13 +87,7 @@ def draw_camera_preview(
     interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
     preview = cv2.resize(frame, (preview_width, preview_height), interpolation=interpolation)
 
-    left, top, right, bottom = CAMERA_BOX
-    start = (round(left * preview_width), round(top * preview_height))
-    end = (round(right * preview_width), round(bottom * preview_height))
     mint = (189, 230, 125)
-    cv2.rectangle(preview, start, end, (24, 17, 12), 3, cv2.LINE_AA)
-    cv2.rectangle(preview, start, end, mint, 1, cv2.LINE_AA)
-
     for hand in result.hand_landmarks:
         points = [
             (round(point.x * preview_width), round(point.y * preview_height))
@@ -72,7 +97,12 @@ def draw_camera_preview(
             cv2.line(preview, points[connection.start], points[connection.end], mint, 2, cv2.LINE_AA)
         for point in points:
             cv2.circle(preview, point, 3, (239, 249, 242), cv2.FILLED, cv2.LINE_AA)
-        cv2.circle(preview, points[8], 6, mint, 2, cv2.LINE_AA)
+
+    if active_pose is not None:
+        anchor = (round(active_pose.x * scale), round(active_pose.y * scale))
+        cv2.circle(preview, anchor, 8, (24, 17, 12), 3, cv2.LINE_AA)
+        cv2.circle(preview, anchor, 8, mint, 2, cv2.LINE_AA)
+        cv2.circle(preview, anchor, 2, (239, 249, 242), cv2.FILLED, cv2.LINE_AA)
 
     return preview
 
@@ -119,6 +149,7 @@ class Workspace:
         self.model = model
         self.enabled = False
         self.stopped = False
+        self._last_pose: HandPose | None = None
         self.frame_error: Exception | None = None
         self.view = WorkspaceView(root, model, evaluation, self.toggle_live)
         root.bind("c", lambda _: self.toggle_live())
@@ -126,8 +157,7 @@ class Workspace:
         root.protocol("WM_DELETE_WINDOW", root.quit)
 
     def toggle_live(self) -> None:
-        if self.enabled:
-            self.desktop_cursor.cancel_drag()
+        self.desktop_cursor.reset()
         self.enabled = not self.enabled
         self.stopped = False
         self.view.show_control(self.enabled, self.desktop_cursor.dragging)
@@ -150,8 +180,9 @@ class Workspace:
     def update_frame(self) -> int:
         success, frame = self.camera.read()
         if not success:
+            self._last_pose = None
             if self.enabled:
-                self.desktop_cursor.cancel_drag()
+                self.desktop_cursor.reset()
                 self.enabled = False
                 self.stopped = True
             self.view.show_control(False, False, stopped=self.stopped)
@@ -164,24 +195,26 @@ class Workspace:
         timestamp_ms = time.monotonic_ns() // 1_000_000
         result = track_hands(self.landmarker, frame, timestamp_ms)
         height, width = frame.shape[:2]
-        signal, measurement = read_prediction(result, (width, height), self.model)
-
-        fingertip = None
         hands = result.hand_landmarks
-        if len(hands) == 1:
-            index_tip = hands[0][8]
-            fingertip = (index_tip.x, index_tip.y)
-            tracking = "One hand tracked" if signal is not None else "Hand pose unavailable"
+        active_hand, pose = select_active_hand(hands, (width, height), self._last_pose)
+        self._last_pose = pose
+        signal, measurement = read_hand_prediction(active_hand, (width, height), self.model)
+
+        if active_hand is not None:
+            if len(hands) > 1:
+                tracking = "Locked on active hand"
+            else:
+                tracking = "One hand tracked" if signal is not None else "Hand pose unavailable"
         else:
             tracking = "Use one hand at a time" if hands else "Show one hand"
 
         if self.enabled:
-            self.enabled = self.desktop_cursor.update_signal(fingertip, signal)
+            self.enabled = self.desktop_cursor.update_signal(pose, signal, timestamp_ms)
             self.stopped = not self.enabled
         self.view.show_control(self.enabled, self.desktop_cursor.dragging, stopped=self.stopped)
         self.view.show_tracking(tracking)
         self.view.show_prediction(signal, measurement)
-        self.view.show_camera(draw_camera_preview(frame, result, self.view.camera_size()))
+        self.view.show_camera(draw_camera_preview(frame, result, self.view.camera_size(), pose))
         return 15
 
 
@@ -213,7 +246,7 @@ def main() -> None:
             Workspace(root, camera, landmarker, desktop_cursor, model, evaluation).run()
     finally:
         try:
-            desktop_cursor.cancel_drag()
+            desktop_cursor.reset()
         finally:
             camera.release()
             if root is not None:
