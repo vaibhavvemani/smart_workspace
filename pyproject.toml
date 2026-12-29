@@ -9,8 +9,10 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "mediapipe>=1.2.3",
+    "openai>=3.71.0",
     "opencv-contrib-python",
     "pyautogui>=0.9.54",
+    "requests>=2.34.2",
 ]
 
 [project.scripts]
