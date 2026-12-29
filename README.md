@@ -8,23 +8,28 @@ palm size, and pinch to click or drag. Open your fingers to drop. Click
 **Stop live** or press `c` again to stop, and press `q` or close the window to
 quit.
 
-Pinch is available now. The gesture library marks future controls as planned.
+Available gestures: **Pinch** (quick pinch to click, or pinch and pull anywhere
+on an app window to drag it; drop at the left, right, or top screen edge to snap),
+**Two-finger swipe** (scroll content), **Open palm swipe** (fast horizontal flick
+to switch macOS desktops), and **Closed fist** (open hand then hold fist for 0.5 s
+to minimize).
 
 ## Record a gesture session
 
 ```sh
-uv run python -m smart_workspace.record_gestures --participant P01 --session S01 --distance-cm 60
+uv run python -m smart_workspace.record_gestures --participant P01 --session S05 --distance-cm 60
 ```
 
 Use the same participant ID for all sessions by one person and a different session ID
-for their next recording session. Set `--distance-cm` to the approximate distance
-from the camera to the hand. For a short pilot, add `--ordinary-seconds 60`.
+for their next recording session (vary `--distance-cm`, such as `60` and `120`, to test
+distance invariance). For a short pilot, add `--ordinary-seconds 60`.
 
-- **Record pinch trial** starts with two seconds of open-hand footage. Pinch when
-  prompted, hold briefly, then release. The recorder keeps two seconds after release.
-- **Record ordinary movement** records five minutes by default. Move as you
-  normally would at your desk. Use **Finish recording** for a shorter clip.
-- In review, scrub the timeline to check the clip. Use **Mark pinch start** and
+- **Record pinch / two-finger / open palm / closed fist** starts with two seconds of
+  context footage, prompts you to perform and hold the pose briefly, then keeps two
+  seconds after release.
+- **Record ordinary** records five minutes by default. Move as you normally would at
+  your desk. Use **Finish recording** for a shorter clip.
+- In review, scrub the timeline to check the clip. Use **Mark start** and
   **Mark release** to correct the suggestions, or **Discard clip** to try again.
   **Save clip** adds the recording to the dataset.
 
@@ -82,9 +87,32 @@ Upload the zip to a Colab CPU runtime and run these cells:
 Download the two files from `models/pinch/` when the run finishes. Use the same
 scikit-learn version when loading the saved model.
 
+## Train the multi-class gesture model
+
+Once you have recorded clips for any combination of gestures (`pinch`, `two_finger`,
+`open_palm`, `closed_fist`, and `ordinary`), train a unified multi-class Random Forest
+using the 17-feature rotation- and distance-invariant pose vector:
+
+```sh
+PYTHONPATH=src uv run --no-project --python 3.12 --with-requirements requirements-training.txt \
+  python -m smart_workspace.train_gestures --test-session S01 --output-dir models/gestures
+```
+
+Generate a visual Rule vs. Random Forest comparison dashboard:
+
+```sh
+uv run --with-requirements requirements-training.txt python -m smart_workspace.compare_models \
+  --gesture-model models/gestures/gesture_model.pkl --output-dir reports/multiclass
+```
+
 ## Use the trained model live
 
 ```sh
+# Unified multi-class gesture forest (falls back to pose rules for any untrained classes)
+uv run --with-requirements requirements-training.txt smart-workspace \
+  --gesture-model models/gestures/gesture_model.pkl
+
+# Or use the legacy binary pinch forest
 uv run --with-requirements requirements-training.txt smart-workspace \
   --pinch-model models/pinch/pinch_model.pkl
 ```

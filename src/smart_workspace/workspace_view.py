@@ -5,12 +5,15 @@ from tkinter import font, ttk
 import cv2
 from cv2.typing import MatLike
 
-from smart_workspace.gestures import PINCH_RELEASE_THRESHOLD, PINCH_THRESHOLD, Signal
+from smart_workspace.gesture_engine import GestureAction
+from smart_workspace.gesture_model import GestureModel
+from smart_workspace.gestures import PINCH_RELEASE_THRESHOLD, PINCH_THRESHOLD, PoseName, Signal
 from smart_workspace.pinch_model import PinchModel
 
 
 BACKGROUND = "#10151d"
 PANEL = "#171f2b"
+PANEL_ACTIVE = "#1d2a38"
 PREVIEW = "#0c1118"
 BORDER = "#2d3949"
 TEXT = "#f0f4fa"
@@ -18,12 +21,11 @@ MUTED = "#aab7ca"
 ACCENT = "#7de6bd"
 WARNING = "#f9c67e"
 
-# Only the first gesture is connected to desktop controls.
 GESTURES = (
-    ("Pinch", "Grab, drag, release", "Available"),
-    ("Two-finger swipe", "Scroll content", "Planned"),
-    ("Open palm swipe", "Switch windows", "Planned"),
-    ("Closed fist", "Minimize window", "Planned"),
+    ("pinch", "Pinch", "Click or drag window", "Available"),
+    ("two_finger", "Two-finger swipe", "Scroll content", "Available"),
+    ("open_palm", "Open palm swipe", "Switch desktops", "Available"),
+    ("closed_fist", "Closed fist", "Hold to minimize", "Available"),
 )
 
 SIGNAL_LABELS = {
@@ -33,12 +35,21 @@ SIGNAL_LABELS = {
     None: "Awaiting a usable hand pose",
 }
 
+POSE_LABELS: dict[PoseName | None, str] = {
+    "pinch": "Pinch",
+    "two_finger": "Two-finger scroll",
+    "open_palm": "Open palm",
+    "closed_fist": "Closed fist",
+    "neutral": "Neutral hand",
+    None: "No hand",
+}
+
 
 class WorkspaceView:
     def __init__(
         self,
         root: tk.Tk,
-        model: PinchModel | None,
+        model: PinchModel | GestureModel | None,
         evaluation: tuple[tuple[str, str], ...],
         toggle_live: Callable[[], None],
     ) -> None:
@@ -46,6 +57,7 @@ class WorkspaceView:
         self.model = model
         self.image: tk.PhotoImage | None = None
         self.family = font.nametofont("TkDefaultFont", root).actual("family")
+        self._gesture_cards: dict[str, tuple[tk.Frame, tk.Label, tk.Label, tk.Label]] = {}
         root.title("Smart Workspace")
         root.configure(background=BACKGROUND)
         root.geometry("1060x750")
@@ -96,7 +108,10 @@ class WorkspaceView:
         self.preview = self.label(self.camera_area, "Waiting for camera", 13, color=MUTED)
         self.preview.place(relx=0.5, rely=0.5, anchor="center")
         self.label(
-            camera, "Move your hand anywhere in view to steer. Pinch to click or drag.", 11, color=MUTED,
+            camera,
+            "Steer anywhere · Pinch to click or drag any window · Two fingers to scroll · Flick palm to switch desktops · Hold fist to minimize.",
+            10,
+            color=MUTED,
         ).pack(anchor="w", pady=(10, 0))
 
         sidebar = tk.Frame(dashboard, background=BACKGROUND)
@@ -109,7 +124,7 @@ class WorkspaceView:
         self.label(library, "Gesture library", 15, bold=True).grid(
             row=0, column=0, columnspan=len(GESTURES), sticky="w", pady=(0, 8),
         )
-        for column, (name, action, status) in enumerate(GESTURES):
+        for column, (key, name, action, status) in enumerate(GESTURES):
             library.columnconfigure(column, weight=1, uniform="gestures")
             gesture = self.panel(library, padx=12, pady=9)
             gesture.grid(
@@ -117,9 +132,13 @@ class WorkspaceView:
                 padx=(0, 9 if column < len(GESTURES) - 1 else 0),
             )
             color = ACCENT if status == "Available" else MUTED
-            self.label(gesture, status, 10, color=color, bold=True).pack(anchor="w")
-            self.label(gesture, name, 13, bold=True).pack(anchor="w", pady=(3, 0))
-            self.label(gesture, action, 11, color=MUTED).pack(anchor="w")
+            status_lbl = self.label(gesture, status, 10, color=color, bold=True)
+            status_lbl.pack(anchor="w")
+            name_lbl = self.label(gesture, name, 13, bold=True)
+            name_lbl.pack(anchor="w", pady=(3, 0))
+            action_lbl = self.label(gesture, action, 11, color=MUTED)
+            action_lbl.pack(anchor="w")
+            self._gesture_cards[key] = (gesture, status_lbl, name_lbl, action_lbl)
 
         self.label(content, "C  Toggle live control      Q  Quit", 11, color=MUTED).grid(
             row=3, column=0, sticky="e", pady=(10, 0),
@@ -127,6 +146,7 @@ class WorkspaceView:
         self.show_control(False, False)
         self.show_tracking("Waiting for camera")
         self.show_prediction(None)
+        self.show_gesture_state(None, GestureAction(), dragging=False)
 
     def label(
         self, parent: tk.Frame, value: str, size: int, *, color: str = TEXT, bold: bool = False,
@@ -146,11 +166,17 @@ class WorkspaceView:
     def build_detection(self, parent: tk.Frame) -> None:
         detection = self.panel(parent)
         detection.pack(fill="x")
-        self.label(detection, "Pinch detection", 15, bold=True).pack(anchor="w")
+        self.label(detection, "Gesture detection", 15, bold=True).pack(anchor="w")
 
         model = self.model
-        source = "Random forest" if model else "Distance rule"
-        self.label(detection, source, 11, color=MUTED).pack(anchor="w", pady=(2, 9))
+        if isinstance(model, GestureModel):
+            trained = ", ".join(sorted(g.replace("_", " ") for g in model.trained_gestures))
+            source = f"Multi-class forest ({trained})"
+        elif model is not None:
+            source = "Pinch: Random forest · Others: Pose rules"
+        else:
+            source = "Pose rules"
+        self.label(detection, source, 10, color=MUTED).pack(anchor="w", pady=(2, 9))
         metric = "Pinch probability" if model else "Finger gap / palm width"
         self.label(detection, metric, 11, color=MUTED).pack(anchor="w")
         self.score = self.label(detection, "", 33, color=ACCENT, bold=True)
@@ -166,6 +192,8 @@ class WorkspaceView:
         self.label(detection, thresholds, 10, color=MUTED).pack(anchor="w")
         self.prediction = self.label(detection, "", 12, bold=True)
         self.prediction.pack(anchor="w", pady=(7, 0))
+        self.active_gesture = self.label(detection, "", 11, color=ACCENT)
+        self.active_gesture.pack(anchor="w", pady=(3, 0))
 
     def build_evaluation(
         self, parent: tk.Frame, evaluation: tuple[tuple[str, str], ...],
@@ -184,11 +212,23 @@ class WorkspaceView:
             self.label(row, label, 11, color=MUTED).pack(side="left")
             self.label(row, value, 11, bold=True).pack(side="right")
 
-    def show_control(self, enabled: bool, dragging: bool, *, stopped: bool = False) -> None:
+    def show_control(
+        self,
+        enabled: bool,
+        dragging: bool,
+        *,
+        stopped: bool = False,
+        active_gesture: str | None = None,
+    ) -> None:
         if stopped:
             state, color = "Desktop control stopped", WARNING
         elif enabled:
-            state, color = ("Dragging" if dragging else "Live control"), ACCENT
+            if dragging:
+                state, color = "Dragging", ACCENT
+            elif active_gesture:
+                state, color = active_gesture, ACCENT
+            else:
+                state, color = "Live control", ACCENT
         else:
             state, color = "Desktop control off", MUTED
         self.live_status.configure(text=state, foreground=color)
@@ -207,6 +247,45 @@ class WorkspaceView:
             value = f"{measurement:.2f}×"
         self.score.configure(text=value)
         self.prediction.configure(text=SIGNAL_LABELS[signal])
+
+    def show_gesture_state(
+        self,
+        pose_name: PoseName | None,
+        action: GestureAction,
+        *,
+        dragging: bool,
+    ) -> None:
+        if dragging:
+            active_key = "pinch"
+            detail = action.active_gesture or "Dragging window"
+        elif action.active_gesture:
+            detail = action.active_gesture
+            if "scroll" in detail.lower():
+                active_key = "two_finger"
+            elif "desktop" in detail.lower():
+                active_key = "open_palm"
+            elif "fist" in detail.lower() or "minimized" in detail.lower():
+                active_key = "closed_fist"
+            else:
+                active_key = None
+        else:
+            active_key = "pinch" if pose_name == "pinch" else None
+            detail = f"Pose: {POSE_LABELS[pose_name]}"
+
+        self.active_gesture.configure(
+            text=detail,
+            foreground=ACCENT if active_key is not None or action.active_gesture else MUTED,
+        )
+
+        for key, (card, status_lbl, name_lbl, action_lbl) in self._gesture_cards.items():
+            is_active = key == active_key
+            bg = PANEL_ACTIVE if is_active else PANEL
+            border = ACCENT if is_active else BORDER
+            badge = "Active" if is_active else "Available"
+            card.configure(background=bg, highlightbackground=border, highlightcolor=border)
+            status_lbl.configure(background=bg, text=badge, foreground=ACCENT)
+            name_lbl.configure(background=bg)
+            action_lbl.configure(background=bg)
 
     def camera_size(self) -> tuple[int, int]:
         return self.camera_area.winfo_width(), self.camera_area.winfo_height()

@@ -592,12 +592,125 @@ def write_markdown_report(
     output_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def save_multiclass_dashboard(
+    output_path: Path,
+    eval_report: dict,
+    feature_importances: list[tuple[str, float]],
+) -> None:
+    """Render a 3-panel multi-class Rule vs. Random Forest comparison dashboard."""
+    mc = eval_report["multiclass_frames"]
+    rule_pc = mc["rule_baseline"]["per_class"]
+    rf_pc = mc["random_forest"]["per_class"]
+    cm_info = mc["random_forest"]["confusion_matrix"]
+    labels = cm_info["labels"]
+    matrix = np.array(cm_info["matrix"], dtype=float)
+
+    fig, axes = plt.subplots(1, 3, figsize=(16.0, 5.6), dpi=180)
+    fig.patch.set_facecolor(BG)
+    fig.suptitle(
+        "Multi-Class Gesture Model — Rule Baseline vs. Random Forest",
+        color=TEXT,
+        fontsize=15.5,
+        fontweight="bold",
+        y=0.97,
+    )
+    fig.text(
+        0.5,
+        0.905,
+        f"Held-out sessions: {', '.join(eval_report['test']['sessions'])}  ·  "
+        f"Macro-F1: {mc['rule_baseline']['macro_f1']:.3f} (Rule) vs. {mc['random_forest']['macro_f1']:.3f} (Random Forest)",
+        ha="center",
+        color=MUTED,
+        fontsize=10.2,
+    )
+
+    # Panel 1: Per-class F1
+    ax = axes[0]
+    _style_axis(ax)
+    active_labels = [lbl for lbl in labels if rf_pc[lbl]["support"] > 0]
+    x = np.arange(len(active_labels))
+    bar_w = 0.36
+    rule_f1s = [rule_pc[lbl]["f1"] * 100 for lbl in active_labels]
+    rf_f1s = [rf_pc[lbl]["f1"] * 100 for lbl in active_labels]
+    b1 = ax.bar(x - bar_w / 2, rule_f1s, bar_w, label="Pose rules", color=RULE_COLOR)
+    b2 = ax.bar(x + bar_w / 2, rf_f1s, bar_w, label="Random Forest", color=RF_COLOR)
+    ax.set_title("Per-Class F1 Score (Higher is Better)", color=TEXT, fontsize=11, fontweight="bold", pad=10)
+    ax.set_ylabel("F1 (%)", color=MUTED, fontsize=9.5)
+    ax.set_xticks(x, [lbl.replace("_", "\n") for lbl in active_labels], color=TEXT, fontsize=8.8)
+    ax.set_ylim(0, 124)
+    ax.legend(frameon=False, labelcolor=TEXT, loc="upper right", ncol=2, fontsize=8.8)
+    for bar, val in zip(b1, rule_f1s):
+        ax.text(bar.get_x() + bar.get_width() / 2, val + 1.5, f"{val:.1f}%", ha="center", va="bottom", color=RULE_COLOR, fontsize=8.2, fontweight="bold")
+    for bar, val in zip(b2, rf_f1s):
+        ax.text(bar.get_x() + bar.get_width() / 2, val + 1.5, f"{val:.1f}%", ha="center", va="bottom", color=RF_COLOR, fontsize=8.2, fontweight="bold")
+
+    # Panel 2: Confusion matrix heatmap (row-normalized, dark-theme palette)
+    from matplotlib.colors import LinearSegmentedColormap
+
+    ax = axes[1]
+    ax.set_facecolor(PANEL)
+    row_sums = matrix.sum(axis=1, keepdims=True)
+    norm = np.divide(matrix, row_sums, out=np.zeros_like(matrix), where=row_sums > 0)
+    cm_cmap = LinearSegmentedColormap.from_list("dark_mint", [PANEL, "#2c5f58", RF_COLOR])
+    ax.imshow(norm, cmap=cm_cmap, vmin=0.0, vmax=1.0, aspect="auto")
+    short_labels = [lbl.replace("_", "\n") for lbl in labels]
+    ax.set_xticks(range(len(labels)), short_labels, color=TEXT, fontsize=8.5)
+    ax.set_yticks(range(len(labels)), short_labels, color=TEXT, fontsize=8.5)
+    ax.set_xlabel("Predicted", color=MUTED, fontsize=9.5)
+    ax.set_ylabel("True label", color=MUTED, fontsize=9.5)
+    ax.set_title("Random Forest Confusion Matrix", color=TEXT, fontsize=11, fontweight="bold", pad=10)
+    for i in range(len(labels)):
+        for j in range(len(labels)):
+            count = int(matrix[i, j])
+            pct = norm[i, j] * 100
+            txt_color = BG if norm[i, j] > 0.55 else TEXT
+            ax.text(j, i, f"{count}\n({pct:.0f}%)", ha="center", va="center", color=txt_color, fontsize=8.5, fontweight="bold")
+
+    # Panel 3: Top 10 Feature Importances
+    ax = axes[2]
+    _style_axis(ax)
+    ax.yaxis.grid(False)
+    ax.xaxis.grid(True, color=BORDER, linestyle="--", linewidth=0.7, alpha=0.7)
+    top = list(reversed(feature_importances[:10]))
+    names = [n.replace("_", " ") for n, _ in top]
+    vals = [imp * 100 for _, imp in top]
+    bars = ax.barh(names, vals, color=RF_COLOR, height=0.62)
+    ax.set_title("Top 10 Pose Feature Importances", color=TEXT, fontsize=11, fontweight="bold", pad=10)
+    ax.set_xlabel("Importance (%)", color=MUTED, fontsize=9.5)
+    ax.set_xlim(0, max(vals) * 1.24 if vals else 10)
+    ax.tick_params(axis="y", colors=TEXT, labelsize=8.6)
+    for bar, val in zip(bars, vals):
+        ax.text(val + 0.6, bar.get_y() + bar.get_height() / 2, f"{val:.1f}%", va="center", ha="left", color=TEXT, fontsize=8.2)
+
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.87))
+    fig.savefig(output_path, facecolor=BG)
+    plt.close(fig)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate a visual Threshold vs. Random Forest evaluation report.")
+    parser = argparse.ArgumentParser(description="Generate a visual Rule vs. Random Forest evaluation report.")
     parser.add_argument("--recordings", type=Path, default=Path("recordings"))
     parser.add_argument("--model", type=Path, default=Path("models/pinch/pinch_model.pkl"))
+    parser.add_argument("--gesture-model", type=Path, help="Generate a multi-class comparison from a trained gesture model")
     parser.add_argument("--output-dir", type=Path, default=Path("reports/threshold_vs_rf"))
     args = parser.parse_args()
+
+    if args.gesture_model is not None:
+        from smart_workspace.gesture_model import load_gesture_model
+        from smart_workspace.pose_features import POSE_FEATURE_NAMES
+
+        gesture_model = load_gesture_model(args.gesture_model)
+        eval_path = args.gesture_model.with_name("evaluation.json")
+        eval_report = json.loads(eval_path.read_text(encoding="utf-8"))
+        importances = sorted(
+            zip(POSE_FEATURE_NAMES, [float(v) for v in gesture_model.estimator.feature_importances_], strict=True),
+            key=lambda item: -item[1],
+        )
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        chart_path = args.output_dir / "multiclass_dashboard.png"
+        save_multiclass_dashboard(chart_path, eval_report, importances)
+        print(f"Saved multi-class comparison chart to {chart_path.resolve()}")
+        return
 
     clips = load_clips(args.recordings)
     model = load_pinch_model(args.model)

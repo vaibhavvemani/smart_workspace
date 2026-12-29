@@ -8,9 +8,17 @@ from tkinter import messagebox, ttk
 import cv2
 from cv2.typing import MatLike
 
-from smart_workspace.gestures import detect_pinch
+from smart_workspace.gestures import classify_hand_pose, detect_pinch, threshold_signal
 from smart_workspace.hand_tracking import create_landmarker, track_hands, vision
-from smart_workspace.recording import PinchTrial, Recording, clip_labels
+from smart_workspace.recording import GestureTrial, Recording, clip_labels
+
+RECORD_BUTTONS = (
+    ("pinch", "Record pinch"),
+    ("two_finger", "Record two-finger"),
+    ("open_palm", "Record open palm"),
+    ("closed_fist", "Record closed fist"),
+    ("ordinary", "Record ordinary"),
+)
 
 
 class RecorderApp:
@@ -34,33 +42,35 @@ class RecorderApp:
         self.video_fps = camera_fps if isfinite(camera_fps) and camera_fps > 0 else 30.0
         self.frame_size: tuple[int, int] | None = None
         self.clip: Recording | None = None
-        self.trial: PinchTrial | None = None
+        self.trial: GestureTrial | None = None
         self.review_video: cv2.VideoCapture | None = None
         self.review_frame: int | None = None
-        self.pinch_start: int | None = None
-        self.pinch_release: int | None = None
+        self.gesture_start: int | None = None
+        self.gesture_release: int | None = None
         self.image: tk.PhotoImage | None = None
 
         root.title("Smart Workspace Gesture Recorder")
         root.protocol("WM_DELETE_WINDOW", self.request_close)
         content = ttk.Frame(root, padding=16)
         content.pack(fill="both", expand=True)
-        ttk.Label(content, text=f"Participant {args.participant}  ·  Session {args.session}").pack(anchor="w")
+        distance_text = f"  ·  {args.distance_cm:g} cm" if args.distance_cm is not None else ""
+        ttk.Label(
+            content,
+            text=f"Participant {args.participant}  ·  Session {args.session}{distance_text}",
+        ).pack(anchor="w")
         self.preview = ttk.Label(content, anchor="center")
         self.preview.pack(fill="both", expand=True, pady=10)
         self.status = tk.StringVar(value="Waiting for the camera.")
-        ttk.Label(content, textvariable=self.status, wraplength=620).pack(anchor="w", pady=(0, 8))
+        ttk.Label(content, textvariable=self.status, wraplength=660).pack(anchor="w", pady=(0, 8))
 
         self.idle_controls = ttk.Frame(content)
         self.idle_controls.pack(anchor="w")
-        ttk.Button(
-            self.idle_controls, text="Record pinch trial",
-            command=lambda: self.start("pinch"),
-        ).pack(side="left", padx=(0, 8))
-        ttk.Button(
-            self.idle_controls, text="Record ordinary movement",
-            command=lambda: self.start("ordinary"),
-        ).pack(side="left")
+        for idx, (mode, label) in enumerate(RECORD_BUTTONS):
+            ttk.Button(
+                self.idle_controls,
+                text=label,
+                command=lambda m=mode: self.start(m),
+            ).pack(side="left", padx=(0, 8 if idx < len(RECORD_BUTTONS) - 1 else 0))
 
         self.capture_controls = ttk.Frame(content)
         ttk.Button(self.capture_controls, text="Finish recording", command=self.finish).pack(
@@ -80,7 +90,7 @@ class RecorderApp:
         self.mark_text = tk.StringVar()
         ttk.Label(self.mark_controls, textvariable=self.mark_text).pack(anchor="w")
         self.mark_start = ttk.Button(
-            self.mark_controls, text="Mark pinch start", command=lambda: self.mark("start")
+            self.mark_controls, text="Mark gesture start", command=lambda: self.mark("start")
         )
         self.mark_start.pack(side="left", padx=(0, 8))
         self.mark_release = ttk.Button(
@@ -103,10 +113,10 @@ class RecorderApp:
         except (OSError, RuntimeError, cv2.error) as error:
             self.status.set(str(error))
             return
-        self.trial = PinchTrial() if mode == "pinch" else None
+        self.trial = None if mode == "ordinary" else GestureTrial(mode)
         self.idle_controls.pack_forget()
         self.capture_controls.pack(anchor="w")
-        self.status.set("Recording.")
+        self.status.set(f"Recording {mode.replace('_', ' ')}.")
 
     def tick(self) -> None:
         try:
@@ -142,18 +152,23 @@ class RecorderApp:
         result = track_hands(self.landmarker, frame, timestamp_ms)
         hands = result.hand_landmarks
         ratio = None
+        pose_name = None
         if len(hands) == 1:
             points = [(point.x * width, point.y * height) for point in hands[0]]
             pinch = detect_pinch(points)
             if pinch is not None:
                 _, ratio = pinch
-            tracking_status = "tracked" if pinch is not None else "invalid_palm"
+            landmarks = [(point.x, point.y) for point in hands[0]]
+            pose_name = classify_hand_pose(
+                landmarks, (width, height), pinch_signal=threshold_signal(ratio)
+            )
+            tracking_status = "tracked" if (pinch is not None and pose_name is not None) else "invalid_palm"
         else:
             tracking_status = "missing" if not hands else "multiple_hands"
 
         index, elapsed_ms = self.clip.append(frame, timestamp_ms, hands, tracking_status)
         if self.trial is not None:
-            cue = self.trial.observe(index, elapsed_ms, ratio)
+            cue = self.trial.observe(index, elapsed_ms, ratio, pose_name=pose_name)
             if cue is None:
                 self.finish()
             else:
@@ -190,24 +205,26 @@ class RecorderApp:
 
         self.capture_controls.pack_forget()
         self.review_controls.pack(fill="x")
-        self.pinch_start = None
-        self.pinch_release = None
+        self.gesture_start = None
+        self.gesture_release = None
         if self.trial is None:
             self.mark_controls.pack_forget()
             self.status.set("Review and save the ordinary movement clip.")
         else:
+            gesture_label = self.trial.gesture.replace("_", " ")
+            self.mark_start.configure(text=f"Mark {gesture_label} start")
             if not self.mark_controls.winfo_manager():
                 self.mark_controls.pack(fill="x", after=self.timeline)
-            self.pinch_start = self.trial.start_frame
-            self.pinch_release = self.trial.release_frame
-            if self.pinch_start is None or self.pinch_release is None:
-                self.status.set("Pinch incomplete. Mark both boundaries on the video or retry.")
+            self.gesture_start = self.trial.start_frame
+            self.gesture_release = self.trial.release_frame
+            if self.gesture_start is None or self.gesture_release is None:
+                self.status.set(f"{gesture_label.capitalize()} incomplete. Mark both boundaries on the video or retry.")
             elif self.trial.tracking_interrupted:
-                self.status.set("Tracking dropped during the pinch. Check both marks before saving.")
+                self.status.set(f"Tracking dropped during the {gesture_label}. Check both marks before saving.")
             else:
                 self.status.set("Check the suggested marks. Scrub to a frame to correct either mark.")
         self.timeline.configure(to=len(self.clip.timestamps_ms) - 1)
-        first_frame = self.pinch_start if self.pinch_start is not None else 0
+        first_frame = self.gesture_start if self.gesture_start is not None else 0
         self.timeline.set(first_frame)
         self.seek(str(first_frame))
 
@@ -230,13 +247,13 @@ class RecorderApp:
         if self.review_frame is None:
             return
         if boundary == "start":
-            self.pinch_start = self.review_frame
+            self.gesture_start = self.review_frame
         else:
-            self.pinch_release = self.review_frame
+            self.gesture_release = self.review_frame
         self.refresh_review_controls()
 
     def refresh_review_controls(self) -> None:
-        start, release = self.pinch_start, self.pinch_release
+        start, release = self.gesture_start, self.gesture_release
         self.mark_text.set(
             f"Start frame {start if start is not None else '—'}"
             f"  ·  Release frame {release if release is not None else '—'}"
@@ -254,8 +271,13 @@ class RecorderApp:
             return
         try:
             suggestions = self.trial.suggestions() if self.trial is not None else None
+            gesture_label = self.trial.gesture if self.trial is not None else "pinch"
             labels = clip_labels(
-                len(self.clip.timestamps_ms), self.pinch_start, self.pinch_release, suggestions
+                len(self.clip.timestamps_ms),
+                self.gesture_start,
+                self.gesture_release,
+                suggestions,
+                gesture_label=gesture_label,
             )
             path = self.clip.save(labels)
         except (OSError, ValueError) as error:

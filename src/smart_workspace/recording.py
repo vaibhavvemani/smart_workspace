@@ -7,55 +7,98 @@ from uuid import uuid4
 import cv2
 from cv2.typing import MatLike
 
-from smart_workspace.gestures import PINCH_RELEASE_THRESHOLD, PINCH_THRESHOLD
+from smart_workspace.gestures import PINCH_RELEASE_THRESHOLD, PINCH_THRESHOLD, PoseName
 
 
 CONTEXT_MS = 2_000
-PINCH_TIMEOUT_MS = 20_000
+TRIAL_TIMEOUT_MS = 20_000
+PINCH_TIMEOUT_MS = TRIAL_TIMEOUT_MS
+
+GESTURE_PROMPTS: dict[str, tuple[str, str, str]] = {
+    "pinch": (
+        "Get ready. Keep your hand open.",
+        "Pinch now.",
+        "Show one open hand.",
+    ),
+    "two_finger": (
+        "Get ready. Keep your hand relaxed or open.",
+        "Hold up two fingers (index + middle) now.",
+        "Show one hand before starting.",
+    ),
+    "open_palm": (
+        "Get ready. Keep your fingers lightly curled.",
+        "Spread all five fingers wide open now.",
+        "Keep fingers relaxed before opening.",
+    ),
+    "closed_fist": (
+        "Get ready. Keep your hand open.",
+        "Close your hand into a tight fist now.",
+        "Show one open hand first.",
+    ),
+}
 
 
-class PinchTrial:
-    """Suggest one pinch interval from consecutive, timestamped observations."""
+class GestureTrial:
+    """Suggest one gesture interval from consecutive, timestamped observations."""
 
-    def __init__(self) -> None:
+    def __init__(self, gesture: str = "pinch") -> None:
+        if gesture not in GESTURE_PROMPTS:
+            raise ValueError(f"Unsupported gesture trial type: {gesture}")
+        self.gesture = gesture
         self.start_frame: int | None = None
         self.release_frame: int | None = None
         self.tracking_interrupted = False
         self._release_ms: int | None = None
-        self._saw_open_hand = False
+        self._saw_ready_pose = False
 
-    def observe(self, frame: int, elapsed_ms: int, ratio: float | None) -> str | None:
+    def observe(
+        self,
+        frame: int,
+        elapsed_ms: int,
+        ratio: float | None = None,
+        *,
+        pose_name: PoseName | None = None,
+    ) -> str | None:
         """Return the next recording cue, or None when review should start."""
+        ready_cue, action_cue, wait_cue = GESTURE_PROMPTS[self.gesture]
+
         if self._release_ms is not None:
             if elapsed_ms - self._release_ms >= CONTEXT_MS:
                 return None
-            return "Release captured. Keep your hand open."
-        if elapsed_ms >= PINCH_TIMEOUT_MS:
+            return "Release captured. Relax your hand."
+        if elapsed_ms >= TRIAL_TIMEOUT_MS:
             return None
         if elapsed_ms < CONTEXT_MS:
-            return "Get ready. Keep your hand open."
+            return ready_cue
+
+        if self.gesture == "pinch":
+            tracked = ratio is not None
+            is_target = ratio is not None and ratio < PINCH_THRESHOLD
+            is_released = ratio is not None and ratio >= PINCH_RELEASE_THRESHOLD
+        else:
+            tracked = pose_name is not None
+            is_target = pose_name == self.gesture
+            is_released = pose_name is not None and pose_name != self.gesture
 
         if self.start_frame is not None:
-            if ratio is None:
+            if not tracked:
                 self.tracking_interrupted = True
                 return "Tracking interrupted. Keep your hand in view."
-            if ratio >= PINCH_RELEASE_THRESHOLD:
+            if is_released:
                 self.release_frame = frame
                 self._release_ms = elapsed_ms
-                return "Release captured. Keep your hand open."
+                return "Release captured. Relax your hand."
             return "Hold briefly, then release."
 
-        if ratio is None:
-            self._saw_open_hand = False
-        elif ratio >= PINCH_RELEASE_THRESHOLD:
-            self._saw_open_hand = True
-        elif self._saw_open_hand and ratio < PINCH_THRESHOLD:
+        if not tracked:
+            self._saw_ready_pose = False
+        elif is_released:
+            self._saw_ready_pose = True
+        elif self._saw_ready_pose and is_target:
             self.start_frame = frame
             return "Hold briefly, then release."
 
-        if self._saw_open_hand:
-            return "Pinch now."
-        return "Show one open hand."
+        return action_cue if self._saw_ready_pose else wait_cue
 
     def suggestions(self) -> dict:
         return {
@@ -65,11 +108,20 @@ class PinchTrial:
         }
 
 
+class PinchTrial(GestureTrial):
+    """Backward-compatible pinch trial observer."""
+
+    def __init__(self) -> None:
+        super().__init__(gesture="pinch")
+
+
 def clip_labels(
     frame_count: int,
     start: int | None = None,
     release: int | None = None,
     suggestions: dict | None = None,
+    *,
+    gesture_label: str = "pinch",
 ) -> dict:
     if frame_count < 1:
         raise ValueError("Record at least one frame before saving.")
@@ -78,14 +130,15 @@ def clip_labels(
         source = "scenario"
     else:
         if start is None or release is None or not 0 <= start < release < frame_count:
-            raise ValueError("Mark the pinch start and a later release before saving.")
+            raise ValueError(f"Mark the {gesture_label} start and a later release before saving.")
         spans = [
             ("no_command", 0, start),
-            ("pinch", start, release),
+            (gesture_label, start, release),
             ("no_command", release, frame_count),
         ]
         unchanged = start == suggestions["start_frame"] and release == suggestions["release_frame"]
-        source = "threshold_reviewed" if unchanged else "manual"
+        default_source = "threshold_reviewed" if gesture_label == "pinch" else "rule_reviewed"
+        source = default_source if unchanged else "manual"
 
     labels = {
         "source": source,

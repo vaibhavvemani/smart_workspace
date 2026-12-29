@@ -134,10 +134,40 @@ class FakePyAutoGUI:
         self.events.append(("up", self.pos[0], self.pos[1]))
 
 
+class FakeWindowDragger:
+    def __init__(self, *, acquirable: bool = True) -> None:
+        self.acquirable = acquirable
+        self.active = False
+        self.moves: list[tuple[float, float]] = []
+        self.begin_calls = 0
+        self.end_calls = 0
+
+    def begin(self, cursor_x: float, cursor_y: float) -> bool:
+        self.begin_calls += 1
+        if not self.acquirable:
+            return False
+        self.active = True
+        return True
+
+    def move_by(self, dx: float, dy: float) -> bool:
+        if not self.active:
+            return False
+        self.moves.append((dx, dy))
+        return True
+
+    def end(self) -> None:
+        if self.active:
+            self.end_calls += 1
+        self.active = False
+
+
 class DesktopCursorTests(unittest.TestCase):
     def test_quick_pinch_with_small_drift_is_clean_click(self) -> None:
         fake = FakePyAutoGUI()
-        cursor = DesktopCursor(release_debounce_ms=60, click_deadzone_px=10.0)
+        dragger = FakeWindowDragger(acquirable=True)
+        cursor = DesktopCursor(
+            window_dragger=dragger, release_debounce_ms=60, click_deadzone_px=10.0
+        )
         with patch("smart_workspace.desktop_controls.pag", fake):
             cursor.update_signal(HandPose(500.0, 300.0, 100.0), "open", 0)
             cursor.update_signal(HandPose(500.0, 300.0, 100.0), "close", 33)
@@ -147,48 +177,90 @@ class DesktopCursorTests(unittest.TestCase):
             cursor.update_signal(HandPose(501.0, 300.5, 100.0), "open", 170)
 
         self.assertFalse(cursor.dragging)
+        self.assertEqual(dragger.begin_calls, 0)
         event_types = [event[0] for event in fake.events]
         self.assertEqual(event_types, ["down", "up"])
         self.assertEqual(fake.events[0][1:], fake.events[1][1:])
 
-    def test_brief_open_flicker_does_not_drop_drag(self) -> None:
+    def test_pinch_and_pull_drags_window_without_clicking_contents(self) -> None:
         fake = FakePyAutoGUI()
-        cursor = DesktopCursor(release_debounce_ms=60, click_deadzone_px=5.0)
+        dragger = FakeWindowDragger(acquirable=True)
+        cursor = DesktopCursor(
+            mapper=RelativeCursorMapper(warmup_frames=0),
+            window_dragger=dragger,
+            release_debounce_ms=60,
+            click_deadzone_px=10.0,
+        )
         with patch("smart_workspace.desktop_controls.pag", fake):
             cursor.update_signal(HandPose(500.0, 300.0, 100.0), "open", 0)
             cursor.update_signal(HandPose(500.0, 300.0, 100.0), "close", 33)
+            # Pull right past the 10px click deadzone to acquire and move the window.
+            cursor.update_signal(HandPose(525.0, 300.0, 100.0), "close", 66)
+            cursor.update_signal(HandPose(550.0, 310.0, 100.0), "close", 99)
+            self.assertTrue(dragger.active)
+            # Release cleanly without emitting a stray mouse click inside the window.
+            cursor.update_signal(HandPose(550.0, 310.0, 100.0), "open", 132)
+            cursor.update_signal(HandPose(550.0, 310.0, 100.0), "open", 200)
+
+        self.assertFalse(cursor.dragging)
+        self.assertEqual(dragger.begin_calls, 1)
+        self.assertEqual(dragger.end_calls, 1)
+        self.assertGreater(sum(dx for dx, _ in dragger.moves), 30)
+        # No mouseDown/mouseUp sent to app contents during window drag.
+        self.assertNotIn("down", [e[0] for e in fake.events])
+        self.assertNotIn("up", [e[0] for e in fake.events])
+
+    def test_brief_open_flicker_does_not_drop_drag(self) -> None:
+        fake = FakePyAutoGUI()
+        dragger = FakeWindowDragger(acquirable=False)
+        cursor = DesktopCursor(
+            mapper=RelativeCursorMapper(warmup_frames=0),
+            window_dragger=dragger,
+            release_debounce_ms=60,
+            click_deadzone_px=5.0,
+        )
+        with patch("smart_workspace.desktop_controls.pag", fake):
+            cursor.update_signal(HandPose(500.0, 300.0, 100.0), "open", 0)
+            cursor.update_signal(HandPose(500.0, 300.0, 100.0), "close", 33)
+            cursor.update_signal(HandPose(515.0, 300.0, 100.0), "close", 50)
             # Brief 33ms flicker to "open", then back to "close"
-            cursor.update_signal(HandPose(510.0, 300.0, 100.0), "open", 66)
+            cursor.update_signal(HandPose(520.0, 300.0, 100.0), "open", 66)
             self.assertTrue(cursor.dragging)
-            cursor.update_signal(HandPose(525.0, 300.0, 100.0), "close", 99)
+            cursor.update_signal(HandPose(535.0, 300.0, 100.0), "close", 99)
             self.assertTrue(cursor.dragging)
             # Sustained open releases after debounce
-            cursor.update_signal(HandPose(525.0, 300.0, 100.0), "open", 132)
+            cursor.update_signal(HandPose(535.0, 300.0, 100.0), "open", 132)
             self.assertTrue(cursor.dragging)
-            cursor.update_signal(HandPose(525.0, 300.0, 100.0), "open", 200)
+            cursor.update_signal(HandPose(535.0, 300.0, 100.0), "open", 200)
             self.assertFalse(cursor.dragging)
 
         self.assertEqual([event[0] for event in fake.events].count("up"), 1)
 
     def test_tracking_grace_period_holds_brief_dropout_and_releases_prolonged_loss(self) -> None:
         fake = FakePyAutoGUI()
-        cursor = DesktopCursor(tracking_grace_ms=180, click_deadzone_px=0.0)
+        dragger = FakeWindowDragger(acquirable=True)
+        cursor = DesktopCursor(
+            window_dragger=dragger, tracking_grace_ms=180, click_deadzone_px=0.0
+        )
         with patch("smart_workspace.desktop_controls.pag", fake):
             cursor.update_signal(HandPose(500.0, 300.0, 100.0), "open", 0)
             cursor.update_signal(HandPose(500.0, 300.0, 100.0), "close", 33)
+            self.assertTrue(dragger.active)
             # Brief 100ms dropout: drag must survive and not jump on return.
             cursor.update_signal(None, None, 66)
             cursor.update_signal(None, None, 130)
             self.assertTrue(cursor.dragging)
+            self.assertTrue(dragger.active)
             pos_before_recovery = tuple(fake.pos)
             cursor.update_signal(HandPose(650.0, 400.0, 100.0), "close", 166)
             self.assertTrue(cursor.dragging)
             self.assertEqual(tuple(fake.pos), pos_before_recovery)
 
-            # Prolonged loss >= 180ms safely drops the drag.
+            # Prolonged loss >= 180ms safely drops the window drag.
             cursor.update_signal(None, None, 200)
             cursor.update_signal(None, None, 400)
             self.assertFalse(cursor.dragging)
+            self.assertFalse(dragger.active)
 
 
 class ActiveHandSelectionTests(unittest.TestCase):
